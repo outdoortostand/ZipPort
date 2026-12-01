@@ -1,0 +1,871 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZipPort · 解压兼容性检查</title>
+<style>
+:root{color-scheme:light;font-family:system-ui,"Microsoft YaHei",sans-serif;color:#18332e;background:#f5f6ef}*{box-sizing:border-box}body{margin:0}header{border-bottom:1px solid #cdd3c9}header div,main{max-width:960px;margin:auto;padding:20px 26px}header div{display:flex;justify-content:space-between;align-items:center}b.brand{font:bold 23px Georgia,serif}header small{color:#41665c}main{padding-top:clamp(28px,6vh,64px)}h1{font-size:clamp(32px,5vw,54px);letter-spacing:-.055em;line-height:1.2;margin:0}p{line-height:1.65;color:#526157}.panel{margin-top:28px;padding:24px;background:#fff;border:1px solid #cdd3c9;border-radius:16px}fieldset{padding:0;border:0;margin:0 0 20px}legend{font-weight:650;margin-bottom:10px}fieldset label{display:inline-flex;align-items:center;border:1px solid #c8d3ca;border-radius:8px;padding:8px 12px;margin:0 4px 4px 0;cursor:pointer}input{accent-color:#17634c}label:has(:checked){background:#dcece1;border-color:#588a72}.drop{text-align:center;background:#eef5ef;border:1.5px dashed #77a18a;border-radius:12px;padding:30px 12px}.drop.over{background:#cee7d7}.drop strong{display:block;font-size:20px}.drop p{font-size:14px;margin:8px auto 16px}button,.pick{display:inline-block;border:0;border-radius:7px;padding:10px 17px;font:inherit;font-weight:600;cursor:pointer}.pick{background:#17563e;color:white}button{background:transparent;color:#145b45;text-decoration:underline}.pick:focus-within{outline:3px solid #ec9c42}.pick input{position:absolute;width:1px;height:1px;opacity:0}.status{font-size:14px;overflow-wrap:anywhere}h2{font-size:23px;margin-bottom:4px}h3{font-size:16px;margin:0}.group{margin-top:22px}.item{padding:14px 0;border-bottom:1px solid #d8dfd5}.item p{font-size:14px;margin:5px 0}.item code{display:block;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;color:#3c5147}.risk{color:#9a3427}.warn{color:#795414}.info{color:#276358}footer{margin:30px 0;font-size:13px;color:#556659;line-height:1.7}
+.pager{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:12px;font-size:14px}.pager button{border:1px solid #c8d3ca;text-decoration:none;padding:6px 12px}.pager button:disabled{color:#66746e;background:#edf0ed}button:focus-visible{outline:3px solid #17634c;outline-offset:2px}
+.extract-help{margin:16px 0;padding:16px 20px;border-left:4px solid #a36225;background:#fff5e7;border-radius:6px}.extract-help ol{margin:10px 0 0;padding-left:1.5em}.extract-help li{margin-top:6px;line-height:1.55}
+.path-filter{margin-top:20px}
+.path-filter label{display:block;font-weight:650;margin-bottom:6px}
+.filter-controls{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.filter-controls input{width:min(100%,24rem);padding:8px 10px;border:1px solid #588a72;border-radius:7px;font:inherit}
+button[hidden]{display:none}
+.filter-count{margin:6px 0;font-size:14px}
+.panel>summary{cursor:pointer;font-weight:650}
+.control{border:1px solid #588a72;text-decoration:none}
+.control:disabled{color:#66746e;background:#edf0ed;cursor:default}
+</style>
+<header><div><b class="brand">ZipPort</b><small>本地离线检查</small></div></header>
+<main>
+<h1>解压前，先看兼容性</h1>
+<p>选好接收文件的系统，查看 ZIP 里可能重名、被跳过或丢失属性的条目。</p>
+<section class="panel">
+<fieldset><legend>目标系统</legend>
+<label><input type="radio" name="target" value="Windows" checked>Windows</label>
+<label><input type="radio" name="target" value="macOS">macOS</label>
+<label><input type="radio" name="target" value="Linux">Linux</label></fieldset>
+<details id="win-options"><summary>估算 Windows 解压后的完整路径长度</summary>
+<p><label>预计解压到的完整目录（可选）<br><input id="destination" type="text" placeholder="D:\收件" autocomplete="off" spellcheck="false" aria-describedby="path-note" style="font:inherit;max-width:100%;padding:5px"></label><br>
+<small id="path-note">留空按盘符根目录估算。只计算文字长度，不访问目录。</small></p></details>
+<div class="drop" id="drop"><strong>把 ZIP 压缩包拖到这里</strong>
+<noscript><p>浏览器需要启用 JavaScript 才能在本机读取 ZIP。启用后重新打开此页即可。</p></noscript>
+<p>只读取目录和属性，文件留在你的设备上。</p>
+<label class="pick">选择 ZIP<input type="file" id="file" accept=".zip,application/zip" aria-label="选择 ZIP"></label>
+<button id="demo">试用示例</button></div>
+<div class="status" id="status" role="status"></div></section>
+<details class="panel" id="archive-test">
+<summary>测试 ZIP 数据完整性</summary>
+<p>出现 CRC、数据错误或下载中断时，可以流式检查未加密的 Store 和 Deflate 条目。测试核对解码后的字节数及 CRC-32，数据留在本机内存中，解压目录无需准备。</p>
+<button class="control" id="start-test" type="button" disabled>测试原 ZIP</button>
+<button class="control" id="cancel-test" type="button" hidden>取消测试</button>
+<p id="archive-test-status" class="status" role="status">请先在上方选择原 ZIP。</p>
+<div id="archive-test-results"></div>
+</details>
+<details class="panel" id="extraction-comparison">
+<summary>解压结果对照</summary>
+<p>先选原 ZIP，再选直接装着解压结果的目录。例如包内路径是 <code>视频/片段.mp4</code>，就选包含「视频」的那一层。原 ZIP 请放在对照目录之外。</p>
+<button class="control" id="choose-output" type="button" disabled>选择解压后的目录</button>
+<input id="output-directory" type="file" webkitdirectory hidden>
+<p id="output-status" class="status" role="status">请先在上方选择原 ZIP。</p>
+<button class="control" id="confirm-empty" type="button" hidden>确认目录没有文件，列出缺失项</button>
+<div id="output-notes"></div>
+<details id="output-content-check" hidden>
+<summary>核对落盘文件内容（CRC-32）</summary>
+<p>逐个读取路径和大小相符的文件，以及可能对应缺失项的额外文件。CRC-32 相同可作为线索，需要确认文件内容时可<a href="#verify-groups" id="output-verify-link">按发送方的 SHA-256 清单核验</a>。</p>
+<button class="control" type="button" id="start-output-check">核对文件内容</button>
+<button class="control" type="button" id="cancel-output-check" hidden>取消内容核对</button>
+<p id="output-content-status" class="status" role="status"></p>
+</details>
+<div class="path-filter" id="output-filter-panel" hidden>
+<label for="output-filter">按路径筛选差异和线索</label>
+<div class="filter-controls">
+<input id="output-filter" type="search" placeholder="输入文件名或目录的一部分" autocomplete="off" spellcheck="false">
+<button id="clear-output-filter" type="button" hidden>查看全部差异和线索</button>
+</div>
+<p id="output-filter-count" class="filter-count" role="status"></p>
+</div>
+<div id="output-results"></div>
+<p>如果浏览器用「上传」字样确认目录访问，选择后文件仍留在本机。初次对照检查路径和大小，大小写或 Unicode 写法不同也会显示为差异。重解压或修改目录后，请重新选择目录。</p>
+<details id="source-list-check">
+<summary>核对发送方说应该有哪些文件</summary>
+<p>请选择发送方从原始文件生成的清单。仅路径清单每行一个相对路径，例如 <code>视频/片段.mp4</code>。已有 SHA256SUMS 时可直接选用，页面只对照其中的路径，解压后可用同一份清单核验文件内容。</p>
+<label>清单格式 <select id="source-list-format"><option value="paths">每行一个相对路径</option><option value="sha256">含 SHA-256 的清单（SHA256SUMS）</option></select></label>
+<button class="control" id="choose-source-list" type="button" disabled>选择原路径清单</button>
+<input id="source-list-file" type="file" hidden>
+<p id="source-list-status" class="status" role="status">请先在上方选择原 ZIP。</p>
+<div id="source-list-results"></div>
+</details>
+</details>
+<section id="report" aria-label="检查结果" hidden>
+<h2 id="target-report-title"></h2>
+<section class="extract-help" id="storage-report" hidden>
+<h3>目标盘与解压空间</h3>
+<p id="storage-amount"></p>
+<details>
+<summary>对照目标盘的格式和可用空间</summary>
+<p>在 Windows 中可右击实际目标盘选「属性」，查看文件系统和可用空间。网络盘、外接盘和 WSL 挂载盘请按实际目标卷填写。</p>
+<p><label>目标卷 <select id="target-volume"><option value="">未确认</option><option>FAT32</option><option>NTFS</option><option>exFAT</option><option>APFS</option><option>ext4</option><option>其他</option></select></label></p>
+<p><label>可用空间（GiB，可选） <input id="available-space" type="text" inputmode="decimal" maxlength="24" size="12" autocomplete="off" spellcheck="false"></label></p>
+<p id="space-result" class="status" role="status"></p>
+</details>
+<div id="storage-findings"></div>
+</section>
+<div id="report-overview"></div>
+<details class="path-filter" id="entry-browser">
+<summary id="entry-summary">查找包内条目</summary>
+<p>序号按 ZIP 中央目录顺序排列。文件大小和 CRC-32 来自目录声明，大小或 CRC 不同可提示内容可能不同。两值相同也只能作为线索。可用<a href="#extraction-comparison" id="entry-compare-link">解压结果对照</a>检查落盘路径和大小。</p>
+<div class="path-filter">
+<label for="entry-query">按原路径查找文件或目录</label>
+<div class="filter-controls">
+<input id="entry-query" type="search" placeholder="输入文件名或目录的一部分" autocomplete="off" spellcheck="false">
+<button id="clear-entry-query" type="button" hidden>查看全部条目</button>
+</div>
+<div id="duplicate-filter" hidden><label><input id="only-duplicates" type="checkbox">只看完全同名条目</label></div>
+<p id="entry-count" class="filter-count" role="status"></p>
+</div>
+<div id="entry-list"></div>
+</details>
+<div id="findings-panel">
+<div class="path-filter">
+<label for="path-filter">按路径筛选提示</label>
+<div class="filter-controls">
+<input id="path-filter" type="search" placeholder="输入文件名或目录的一部分" autocomplete="off" spellcheck="false">
+<button id="clear-filter" type="button" hidden>查看全部提示</button>
+</div>
+<p id="filter-count" class="filter-count" role="status"></p>
+</div>
+<div id="findings"></div>
+</div>
+</section>
+<details class="panel">
+<summary>解压报错或中途停止，怎么排查</summary>
+<ul>
+<li><strong>磁盘空间不足。</strong> 查看目标盘的可用空间，对照报告中的声明总大小，为工具的临时文件和文件系统开销留出余量。</li>
+<li><strong>拒绝访问、只读或文件正在使用。</strong> 先查看解压日志里第一个失败的路径。关闭正在占用该文件的程序，或换到自己有写权限的新空目录再试。共享盘和配额限制请向管理员确认。</li>
+<li><strong>CRC 或数据错误。</strong> 先展开「测试 ZIP 数据完整性」。遇到加密或少见压缩方式时，按条目提示换工具。若发送方提供了整个 ZIP 的 SHA-256，仍可用它核对下载副本。</li>
+<li><strong>提示缺少下一卷。</strong> 收齐同一套分卷，保留发送方的文件名，放进同一目录，再用支持该格式的工具从首卷或主文件打开。</li>
+</ul>
+</details>
+<details class="panel" id="verify-groups"><summary>解压后，按发送方的 SHA-256 清单核验</summary>
+<p>把发送方的 SHA256SUMS 清单放在解压目录之外。推荐 UTF-8，每行写 64 位哈希、两个空格和包内相对路径。也支持带 BOM 的 UTF-16 和 GNU 的 SHA256 (路径) = 哈希格式。路径里的空格和大小写照原样保留，目录之间用 / 分隔。分组输出可直接核验。</p>
+<p>Windows 用户可双击源码包里的 <code>Verify extracted files.cmd</code>，需要 Python 3.11 或更高版本。也可在源码包目录运行下面的命令。先选择清单，再逐个选择解压根目录。加完最后一组后选「否」，在终端查看核验结果。</p>
+<pre><code>python verify_extracted.py --choose --retry</code></pre>
+<p>终端会列出实际核验的清单和各组目录。选错目录、发现差异或读取失败后，输入 R 并回车可在同一窗口重选。直接回车结束。</p>
+<p>如果选择窗口不可见，可在原终端按 Ctrl+C，然后运行下面的命令直接输入路径。每次粘贴一条，添加完目录后空行回车。</p>
+<pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>python verify_extracted.py --terminal --retry</code></pre>
+<p>也可一次性传入清单和各组目录，带空格的参数请加引号。</p>
+<pre style="white-space:pre-wrap;overflow-wrap:anywhere"><code>python verify_extracted.py "SHA256SUMS" "UTF-8组" "GBK组"</code></pre>
+<p>每个原路径恰好出现一次、内容哈希匹配且没有多余文件时，核验通过。不同原路径可以有相同内容。工具会先确认已按原路径匹配的文件，再检查剩下的缺项能否与多出文件唯一配对。</p>
+<p>终端会汇总各类差异。若有清单未列出的文件，请先保留，再向发送方确认清单是否完整。取消或读取失败时会显示核验未完成。</p>
+<ol><li>看到「疑似错名」时，先确认原名和目标位置。看到「相同内容待核对」时，保留各份文件，对照发送方清单核对完整路径。原路径仍缺失时，按原路径单独提取到空目录，或向发送方确认对应关系。</li>
+<li>缺项或内容不符：回到对应编码的预览，只选中该条目，提取到各分组之外的新空目录。例如 GBK 组可用 <code>7z x -spd -aos -mcp=936 -o"修复空目录" -- "原包.zip" "包内完整相对路径"</code>，UTF-8 组换用 <code>-mcp=65001</code>。</li>
+<li>核对修复副本的 SHA-256 与该原路径的清单值。相符才补入或替换原组中这一项；仍不符则向发送方重新索取文件和清单。用同一条命令重新核验全部分组。若最终目标卷会合并原路径，请保留分组或让发送方改名后再交付。</li></ol>
+</details>
+<footer>按常见文件系统设置估算。实际解压结果还取决于目标卷和解压软件。解压后的文件内容可用上面的清单命令核对。</footer>
+</main><script src="zipport.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const demoEntries = [
+  {name:'Atlas/North.txt'}, {name:'Atlas/north.txt'}, {name:'Atlas/coordinates.csv'}
+].map((entry,index) => ({...entry,ordinal:index + 1}));
+let entries = null, filename = '', revision = 0;
+let archiveFile = null, archiveTest = null, sourceListRequest = 0;
+let storageState;
+let outputSnapshot = null, outputCheck = null;
+let findings = [];
+let duplicatePaths = new Map();
+function element(tag, value, style) {
+  const el = document.createElement(tag);
+  el.textContent = value;
+  if (style) el.className = style;
+  return el;
+}
+function visibleText(text) {
+  return text.replace(/[\u007f\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g,c=>'[U+'+c.codePointAt(0).toString(16).toUpperCase()+']');
+}
+function findingItem(finding) {
+  const item = element('div','','item');
+  item.append(element('strong',finding.title),element('p',visibleText(finding.detail)));
+  for (const path of [finding.other,finding.name]) if (path !== undefined)
+    item.append(element('code',visibleText(JSON.stringify(path))));
+  const {other,name} = finding;
+  if (other !== undefined && other !== name && other.normalize('NFC') === name.normalize('NFC')) {
+    const form = path => path === path.normalize('NFC') ? 'NFC（组合）' :
+      path === path.normalize('NFD') ? 'NFD（分解）' : '混合写法';
+    item.append(element('p','这两条路径的 Unicode 写法不同。上方为 ' + form(other) + '，下方为 ' + form(name) + '。'));
+  }
+  return item;
+}
+function renderGroup(report, level, label, items, renderItem = findingItem) {
+  const group = document.createElement('section');
+  group.append(element('h3',label + ' · ' + items.length,'group ' + level));
+  report.append(group);
+  renderPagedList(group,label,items,renderItem);
+}
+function renderPagedList(group, label, items, renderItem) {
+  const list = document.createElement('div');
+  group.append(list);
+  const pageSize = 150;
+  let start = 0;
+  function showItems() {
+    list.replaceChildren(...items.slice(start, start + pageSize).map(renderItem));
+  }
+  showItems();
+  if (items.length <= pageSize) return;
+  const pager = element('nav','','pager');
+  pager.setAttribute('aria-label',label + '翻页');
+  const previous = element('button','上一页');
+  const next = element('button','下一页');
+  const range = element('span','');
+  range.setAttribute('role','status');
+  function updateControls() {
+    range.textContent = '第 ' + (start + 1) + '–' + Math.min(start + pageSize, items.length) + ' 条，共 ' + items.length + ' 条';
+    previous.disabled = start === 0;
+    next.disabled = start + pageSize >= items.length;
+  }
+  function turnPage(offset) {
+    start += offset;
+    showItems();
+    updateControls();
+    if (offset > 0 && next.disabled) previous.focus();
+    if (offset < 0 && previous.disabled) next.focus();
+  }
+  previous.onclick = () => turnPage(-pageSize);
+  next.onclick = () => turnPage(pageSize);
+  pager.append(range,previous,next);
+  group.insertBefore(pager,list);
+  updateControls();
+}
+function entryItem(entry) {
+  const item = element('div','','item');
+  item.append(element('code',visibleText(JSON.stringify(entry.name))));
+  const literalMarkers = entry.name.match(/\[U\+[0-9A-F]{2,6}\]/gi);
+  if (literalMarkers) item.append(element('p','原名本身含有可见文字 ' + [...new Set(literalMarkers)].join('、') + '。'));
+  const type = (entry.mode & 0xf000) === 0xa000 ? '符号链接' : entry.directory ? '目录' : '文件';
+  const details = ['条目 #' + entry.ordinal,type];
+  if (!entry.directory) {
+    if (entry.method !== undefined) details.push(compressionLabel(entry.aesMethod ?? entry.method));
+    if (entry.encrypted) details.push(encryptionLabel(entry));
+    if (entry.size !== undefined) details.push('声明大小 ' + entry.size.toLocaleString('zh-CN') + ' 字节');
+    if (entry.crc32 === null) details.push('CRC-32 未记录（AE-2）');
+    else if (entry.crc32 !== undefined) details.push('声明 CRC-32 ' + crcText(entry.crc32));
+  }
+  if (entry.uncertain) details.push('文件名按 ' + entry.nameEncoding + ' 暂读');
+  if (entry.nameEncoding === 'Unicode Path') details.push('名称来自 ZIP 的 Unicode Path 扩展');
+  item.append(element('p',details.join(' · ')));
+  if (entry.headerName !== undefined)
+    item.append(element('p','忽略 Unicode Path 扩展时的一种读法'),element('code',visibleText(JSON.stringify(entry.headerName))));
+  const alternatives = [
+    ...(entry.alternateName ? [{encoding:'GB18030',name:entry.alternateName}] : []),
+    ...(entry.legacyNames ?? []),
+  ];
+  for (const {encoding,name} of alternatives)
+    item.append(element('p',encoding + ' 候选'),element('code',visibleText(JSON.stringify(name))));
+  return item;
+}
+function videoList(entries, target) {
+  const videos = entries.filter(e => !e.directory && /\.(mp4|m4v|mkv|mov|avi|wmv|webm|mpeg|mpg|ts|m2ts|mts|flv|vob|3gp|mxf|ogv|asf|rmvb)$/i.test(e.name));
+  const panel = document.createElement('details');
+  panel.append(element('summary','查找包内视频 · ' + videos.length));
+  panel.append(element('p',videos.length
+    ? '以下是中央目录里带常见视频扩展名的条目。可按完整路径查找，文件内容和可播放性未验证。'
+    : '中央目录中未找到常见视频扩展名。无扩展名、其他扩展名和内层压缩包中的内容不在此列表中。'));
+  if (target === 'Windows') {
+    const atRisk = videos.filter(hasUnflaggedUtf8Name).length;
+    if (atRisk) panel.append(element('p',atRisk + ' 个视频的路径可按 UTF-8 解读，但缺少编码标记。部分工具可能跳过视频或写出乱码名称。解压后请按下列路径和数量核对。','risk'));
+  }
+  if (videos.length) renderGroup(panel,'','视频路径',videos,entryItem);
+  return panel;
+}
+function searchKey(path) {
+  return path.normalize('NFC').toLowerCase();
+}
+function matchesPath(path, query) {
+  return searchKey(path).includes(query) ||
+    (query.includes('[u+') && searchKey(visibleText(path)).includes(query));
+}
+function duplicatePathSummaries(entries) {
+  const byPath = new Map();
+  for (const entry of entries) {
+    if (!byPath.has(entry.name)) byPath.set(entry.name,[]);
+    byPath.get(entry.name).push(entry);
+  }
+  const summaries = new Map();
+  for (const [name,group] of byPath) {
+    if (group.length < 2) continue;
+    let summary = '同一原路径有 ' + group.length + ' 项';
+    if (group.every(entry => !entry.directory)) {
+      const sizes = new Set(group.map(entry => entry.size));
+      const crcs = new Set(group.map(entry => entry.crc32).filter(Number.isInteger));
+      if (sizes.size > 1 || crcs.size > 1) summary += ' · 声明大小或 CRC-32 不同';
+      else if (group.every(entry => entry.size !== undefined && Number.isInteger(entry.crc32)))
+        summary += ' · 声明大小和 CRC-32 相同，内容待核验';
+      else summary += ' · 声明信息不足，内容待核验';
+    }
+    summaries.set(name,summary);
+  }
+  return summaries;
+}
+function renderEntries() {
+  if (!entries || !$('entry-browser').open) return;
+  const query = searchKey($('entry-query').value);
+  const onlyDuplicates = $('only-duplicates').checked;
+  const filtered = query || onlyDuplicates;
+  const matches = filtered ? entries.filter(entry =>
+    (!onlyDuplicates || duplicatePaths.has(entry.name)) && (!query ||
+      [entry.name,entry.alternateName,entry.headerName,...(entry.legacyNames ?? []).map(candidate => candidate.name)]
+        .some(name => name !== undefined && matchesPath(name,query)))) : entries;
+  $('clear-entry-query').hidden = !filtered;
+  $('entry-count').textContent = filtered
+    ? '匹配 ' + matches.length + ' 项。ZIP 目录共 ' + entries.length + ' 项。'
+    : 'ZIP 目录共 ' + entries.length + ' 项。';
+  const list = $('entry-list');
+  list.replaceChildren();
+  if (matches.length) renderPagedList(list,'包内条目',matches,entry => {
+    const item = entryItem(entry);
+    const summary = duplicatePaths.get(entry.name);
+    if (summary) item.append(element('p',summary));
+    return item;
+  });
+  else list.append(element('p',filtered ? '没有匹配的包内条目。可调整关键词或筛选条件。' : 'ZIP 目录中没有条目。'));
+}
+function resetSearches() {
+  $('path-filter').value = '';
+  $('entry-query').value = '';
+  $('only-duplicates').checked = false;
+  $('entry-browser').open = false;
+  $('entry-list').replaceChildren();
+  archiveFile = null;
+  resetArchiveTest();
+  resetComparison();
+}
+function showArchive(data, label, file = null) {
+  entries = data;
+  filename = label;
+  archiveFile = file;
+  duplicatePaths = duplicatePathSummaries(data);
+  $('duplicate-filter').hidden = duplicatePaths.size === 0;
+  $('start-test').disabled = !file || data.every(entry => entry.directory);
+  let testStatus = '请先在上方选择原 ZIP。';
+  if (file) {
+    if (!data.length) testStatus = '这是一个空 ZIP，没有文件内容可测试。';
+    else if ($('start-test').disabled) testStatus = 'ZIP 只有目录条目（' + data.length + ' 项），没有文件内容可测试。';
+    else testStatus = '已载入 ' + visibleText(filename) + '。';
+  }
+  $('archive-test-status').textContent = testStatus;
+  updateComparisonAvailability();
+  storageState = storageSummary(entries);
+  renderStorage();
+  render();
+}
+function updateComparisonAvailability() {
+  const supported = 'webkitdirectory' in $('output-directory');
+  const ready = Boolean(archiveFile);
+  $('choose-output').disabled = !supported || !ready;
+  $('output-status').textContent = !supported
+    ? '当前浏览器无法选择目录。请用支持目录选择的浏览器打开此页面，例如 Edge。'
+    : ready ? '原 ZIP 已载入，可以选择解压后的目录。' : '请先在上方选择原 ZIP。';
+  $('choose-source-list').disabled = !ready;
+  $('source-list-status').textContent = ready ? '可选择发送方提供的原路径清单。' : '请先在上方选择原 ZIP。';
+}
+function resetComparison() {
+  $('output-directory').value = '';
+  resetOutputSelection();
+  $('confirm-empty').hidden = true;
+  $('choose-output').disabled = true;
+  $('output-status').textContent = '请先在上方选择原 ZIP。';
+  sourceListRequest++;
+  $('source-list-file').value = '';
+  $('source-list-results').replaceChildren();
+  $('choose-source-list').disabled = true;
+  $('source-list-status').textContent = '请先在上方选择原 ZIP。';
+}
+function outputItem(name, detail) {
+  const item = element('div','','item');
+  item.append(element('code',visibleText(JSON.stringify(name))),element('p',detail));
+  return item;
+}
+function bytesText(size) {
+  return size.toLocaleString('zh-CN') + ' 字节';
+}
+function crcText(crc) {
+  return crc.toString(16).padStart(8,'0').toUpperCase();
+}
+function resetOutputSelection() {
+  const previous = outputCheck;
+  outputCheck = null;
+  outputSnapshot = null;
+  previous?.abort();
+  $('output-notes').replaceChildren();
+  $('output-results').replaceChildren();
+  $('output-filter').value = '';
+  $('output-filter-panel').hidden = true;
+  $('output-content-check').hidden = true;
+  $('output-content-check').open = false;
+  $('output-content-status').textContent = '';
+  $('cancel-output-check').hidden = true;
+  $('start-output-check').disabled = false;
+}
+function resetArchiveTest() {
+  const previous = archiveTest;
+  archiveTest = null;
+  previous?.abort();
+  $('archive-test-results').replaceChildren();
+  $('archive-test-status').textContent = '请先在上方选择原 ZIP。';
+  $('start-test').disabled = true;
+  $('cancel-test').hidden = true;
+}
+async function startArchiveTest() {
+  if (!archiveFile || $('start-test').disabled) return;
+  const controller = new AbortController();
+  archiveTest = controller;
+  const status = $('archive-test-status');
+  const results = $('archive-test-results');
+  results.replaceChildren();
+  $('start-test').disabled = true;
+  $('cancel-test').hidden = false;
+  status.textContent = '正在读取包内数据…';
+  let lastUpdate = 0;
+  try {
+    const result = await testArchive(archiveFile,entries,{signal:controller.signal,onProgress(done,entry,bytes) {
+      const now = performance.now();
+      if (now - lastUpdate < 700) return;
+      lastUpdate = now;
+      status.textContent = '正在测试：已处理中央目录中 ' + done + ' / ' + entries.length + ' 项。' +
+        (bytes === undefined ? '' : ' 条目 #' + entry.ordinal + ' 已读取 ' + bytesText(bytes) + '。');
+    }});
+    if (archiveTest !== controller) return;
+    let outcome = '数据测试完成。';
+    if (result.failed.length) outcome = '有文件未通过数据测试。';
+    else if (result.skipped.length) outcome = result.passed ? '仅核验了部分文件内容。' : '未核验任何文件内容。';
+    status.textContent = outcome + '大小和 CRC-32 相符 ' + result.passed + ' 项，测试失败 ' +
+      result.failed.length + ' 项，未测试 ' + result.skipped.length + ' 项，另跳过 ' + result.directories + ' 个目录条目。';
+    const renderItem = ({entry,reason}) => outputItem(entry.name,'条目 #' + entry.ordinal + ' · ' + reason);
+    if (result.failed.length) {
+      renderGroup(results,'risk','测试失败',result.failed,renderItem);
+      results.append(element('p','请保留原 ZIP，向发送方核对整包 SHA-256，或重新获取一份后再测试。'));
+    }
+    if (result.skipped.length) renderGroup(results,'warn','未测试，请按条目处理',result.skipped,renderItem);
+    if (result.passed)
+      results.append(element('p','通过的条目与这份 ZIP 的声明相符。确认来源请比对发送方的整包 SHA-256，落盘情况可用「解压结果对照」核对。'));
+    else if (!result.failed.length && result.skipped.length)
+      results.append(element('p','这次没有测试任何条目的内容。请按上方提示选择解压工具。'));
+  } catch (error) {
+    if (archiveTest !== controller) return;
+    status.textContent = controller.signal.aborted ? '已取消，数据测试未完成。' : '数据测试未完成。请重选原 ZIP，或用解压工具的「测试」功能。';
+  } finally {
+    if (archiveTest === controller) {
+      archiveTest = null;
+      $('start-test').disabled = false;
+      $('cancel-test').hidden = true;
+    }
+  }
+}
+async function loadSourceList(file) {
+  if (!file || !archiveFile) return;
+  const request = ++sourceListRequest;
+  const status = $('source-list-status');
+  const results = $('source-list-results');
+  results.replaceChildren();
+  status.textContent = '正在读取发送方的原路径清单…';
+  try {
+    if (file.size > 16 * 1024 ** 2) throw Error('清单超过 16 MiB，请让发送方缩小范围后重试。');
+    const data = await file.arrayBuffer();
+    if (request !== sourceListRequest) return;
+    const hashList = $('source-list-format').value === 'sha256';
+    const bom = new Uint8Array(data,0,Math.min(data.byteLength,4));
+    let encoding = 'utf-8';
+    if (hashList && ((bom[0] === 0xff && bom[1] === 0xfe && bom[2] === 0 && bom[3] === 0) ||
+        (bom[0] === 0 && bom[1] === 0 && bom[2] === 0xfe && bom[3] === 0xff)))
+      throw Error('清单使用 UTF-32。请另存为 UTF-8 文本后重新核对。');
+    if (hashList && bom[0] === 0xff && bom[1] === 0xfe) encoding = 'utf-16le';
+    if (hashList && bom[0] === 0xfe && bom[1] === 0xff) encoding = 'utf-16be';
+    let paths;
+    try { paths = new TextDecoder(encoding,{fatal:true}).decode(data); }
+    catch { throw Error(hashList ? 'SHA-256 清单需要 UTF-8 或带 BOM 的 UTF-16 文本。' : '清单需要保存为 UTF-8 文本。'); }
+    const {listed,confirmed,candidates,missing,extra,duplicates} = compareSourceList(entries,paths,{hashList});
+    const uncertain = entries.some(entry => entry.uncertain || entry.headerName);
+    status.textContent = visibleText(file.name) + ' · 清单 ' + listed + ' 项，其中在 ZIP 中找到 ' +
+      confirmed + ' 项。' + (candidates.length ? ' 另有 ' + candidates.length + ' 个 ZIP 条目的候选读法与清单相符，原名待确认。' : '') +
+      (duplicates.length ? ' 按当前读法有 ' + duplicates.length + ' 个重复路径。' : '');
+    if (hashList) status.textContent += ' 此次只对照路径，文件内容的 SHA-256 尚未核验。';
+    if (!hashList && missing.length === listed && missing.every(path => /^(?:[0-9a-fA-F]{64} [ *]|SHA256 \(.+\) = [0-9a-fA-F]{64}$)/u.test(path)))
+      status.textContent += ' 这些行看起来含 SHA-256。若发送方提供的是哈希清单，请切换清单格式，再选择同一文件。';
+    if (candidates.length)
+      renderGroup(results,'warn','核对候选路径与条目',candidates,({entry,paths}) => {
+        const item = element('div','','item');
+        item.append(element('strong','条目 #' + entry.ordinal));
+        for (const path of paths) item.append(element('code',visibleText(JSON.stringify(path))));
+        if (entry.headerName) item.append(element('p','Unicode Path 扩展与目录原名称字段有不同写法。请确认发送方原名及解压工具采用的字段。'));
+        item.append(element('p',paths.length > 1 ? '同一条目可读成以上多个清单路径，只能对应其中一个原名。' : '这个清单路径是该条目的一种读法。'));
+        return item;
+      });
+    if (duplicates.length)
+      renderGroup(results,'risk','同一路径有多项',duplicates,({name,count}) => outputItem(name,
+        '按当前读法有 ' + count + ' 个普通文件使用这个路径。' + (uncertain ? '先确认编码；若原路径确实相同，请发送方分别命名后重新打包。' : '请发送方分别命名并重新打包。')));
+    if (missing.length)
+      renderGroup(results,'risk',uncertain ? '清单有、已知读法均未找到' : '清单有、ZIP 中未找到',missing,path => outputItem(path,'请让发送方确认原名、编码或是否漏打包。'));
+    if (extra.length)
+      renderGroup(results,'warn',uncertain ? 'ZIP 条目未对上清单（按已知读法）' : 'ZIP 有、清单未列出',extra,path => outputItem(path,'请让发送方确认这项是否属于本次交付。'));
+    if (missing.length && extra.some(path => path.includes('?')))
+      results.append(element('p','有未对上清单的 ZIP 路径含问号。请发送方对照打包前的原名。若原字符已被替换，请用原路径和逐项 SHA-256 确认对应关系；无法唯一对应时，请发送方从原文件用 UTF-8 名称重新打包。'));
+    if (uncertain)
+      results.append(element('p','请在「查找包内条目」查看候选编码，用发送方确认的编码预览。多项都能对上同一路径时，须逐项确认对应关系。提取后可用发送方的 SHA-256 清单核验。'));
+  } catch (error) {
+    if (request === sourceListRequest) status.textContent = error.message;
+  }
+}
+function renderComparison(files) {
+  if (!archiveFile) return;
+  resetOutputSelection();
+  $('confirm-empty').hidden = true;
+  if (!files.length) {
+    $('output-status').textContent = '浏览器没有返回文件。请在文件管理器确认所选目录是否完全没有文件，再选择下方按钮或重选目录。';
+    $('confirm-empty').hidden = false;
+    return;
+  }
+  const folder = files[0].webkitRelativePath.split('/')[0];
+  const filesByPath = new Map();
+  for (const file of files) {
+    const path = file.webkitRelativePath;
+    if (!folder || !path.startsWith(folder + '/') || path.length === folder.length + 1 ||
+        !Number.isSafeInteger(file.size) || file.size < 0) {
+      $('output-status').textContent = '浏览器未提供可对照的路径或大小，请重新选择解压目录。';
+      return;
+    }
+    filesByPath.set(path.slice(folder.length + 1),file);
+  }
+  showComparison(folder,filesByPath);
+}
+function showComparison(folder, filesByPath) {
+  const sizes = new Map(Array.from(filesByPath,([path,file]) => [path,file.size]));
+  const comparison = compareExtracted(entries,sizes);
+  outputSnapshot = {comparison,filesByPath,content:null};
+  const {matched, skipped, missing, mismatches, extra, ambiguous, folderHint} = comparison;
+  const notes = $('output-notes');
+  const selection = folder ? visibleText(folder) + ' · 浏览器列出 ' + filesByPath.size + ' 个文件。'
+    : '你确认目录没有文件。';
+  $('output-status').textContent = visibleText(filename) + ' → ' + selection +
+    (entries.some(entry => entry.uncertain || entry.headerName) ? '按当前显示的 ZIP 路径对照：' : '') +
+    '路径和大小相符 ' + matched + ' 项，缺失 ' +
+    missing.length + ' 项，大小不符 ' + mismatches.length + ' 项，额外文件 ' + extra.length + ' 项。' +
+    (ambiguous.length ? ' 有 ' + ambiguous.length + ' 个路径存在完全同名条目，无法逐项对应。' : '');
+  if (folderHint)
+    notes.append(element('p','可能多选了一层目录。所见文件去掉开头的 ' + visibleText(JSON.stringify(folderHint)) +
+      ' 后，路径和大小都能在 ZIP 中对应。请直接选择这一层子目录重新对照。'));
+  else if (missing.length && extra.length)
+    notes.append(element('p','改名可能同时产生缺失项和额外文件。若两组都出现大量文件，请检查是否选错目录层级。'));
+  if (entries.some(entry => entry.uncertain || entry.headerName))
+    notes.append(element('p','对照采用「查找包内条目」的首选写法。若解压工具按另一种编码或路径字段写出了原名，同一份文件会同时出现在缺失项和额外文件中。可核对内容，再与发送方清单比较。'));
+  if (skipped)
+    notes.append(element('p','有 ' + skipped + ' 个符号链接或其他特殊条目未参与对照。'));
+  const missingSizes = new Set(missing.map(entry => BigInt(entry.size)));
+  $('output-content-check').hidden = !matched &&
+    (Boolean(folderHint) || !extra.some(({size}) => size > 0 && missingSizes.has(BigInt(size))));
+  renderOutputDifferences();
+}
+function ambiguousRenameItem({expected,actual}, query) {
+  const item = element('div','','item');
+  item.append(element('p','以下文件均为 ' + bytesText(expected[0].size) +
+    '，CRC-32 为 ' + crcText(expected[0].crc32) + '。其中可能包含原本就存在的副本。'));
+  for (const [label,paths] of [['缺失原路径',expected.map(entry => entry.name)],['目录额外路径',actual]]) {
+    const hits = query ? paths.filter(path => matchesPath(path,query)) : [];
+    const sample = (hits.length ? hits : paths).slice(0,3);
+    item.append(element('p',label + ' · ' + paths.length + ' 项' + (sample.length < paths.length ? '（下列为部分路径）' : '')));
+    for (const path of sample) item.append(element('code',visibleText(JSON.stringify(path))));
+  }
+  return item;
+}
+function renderOutputDifferences() {
+  if (!outputSnapshot) return;
+  const {comparison,content} = outputSnapshot;
+  const results = $('output-results');
+  const query = searchKey($('output-filter').value);
+  const pathsOfName = item => [item.name];
+  const pathsOfEntry = item => [item.entry.name];
+  const groups = [
+    ['risk','缺失',comparison.missing,pathsOfName,entry =>
+      outputItem(entry.name,'条目 #' + entry.ordinal + ' · ZIP 声明 ' + bytesText(entry.size))],
+    ['risk','大小不符',comparison.mismatches,pathsOfEntry,({entry,actualSize}) =>
+      outputItem(entry.name,'ZIP 声明 ' + bytesText(entry.size) + ' · 目录实际 ' + bytesText(actualSize))],
+    ['warn','额外文件',comparison.extra,pathsOfName,({name,size}) =>
+      outputItem(name,'目录实际 ' + bytesText(size))],
+    ['warn','完全同名，无法逐项对应',comparison.ambiguous,pathsOfName,({name,count,actualSize}) =>
+      outputItem(name,'这个路径在 ZIP 中有 ' + count + ' 项 · 目录实际 ' + bytesText(actualSize) +
+        '。请到「查找包内条目」核对。')]
+  ];
+  if (content) groups.push(
+    ['risk','路径和大小相符，CRC-32 不符',content.mismatches,pathsOfEntry,({entry,actualCrc}) =>
+      outputItem(entry.name,'ZIP 声明 CRC-32 ' + crcText(entry.crc32) + ' · 目录实际 ' + crcText(actualCrc) +
+        '。可从原 ZIP 将该项单独提取到空目录，再核对。')],
+    ['warn','疑似改名，请核对',content.renames,item => [item.entry.name,item.name],({entry,name}) => {
+      const item = outputItem(entry.name,'上方为 ZIP 中显示的路径，下方为目录中的候选路径。两项均为 ' +
+        bytesText(entry.size) + '，CRC-32 为 ' + crcText(entry.crc32) + '。');
+      item.append(element('code',visibleText(JSON.stringify(name))));
+      return item;
+    }],
+    ['warn','落盘路径与另一种编码读法相符',content.encodingMatches,item => [item.entry.name,item.name],({entry,name}) => {
+      const item = outputItem(entry.name,'条目 #' + entry.ordinal + '。下方是实际写出的路径，也是这个条目的一种读法。大小和 CRC-32 相符，请按发送方清单核对原名和 SHA-256。');
+      item.append(element('code',visibleText(JSON.stringify(name))));
+      return item;
+    }],
+    ['warn','内容线索无法唯一配对',content.ambiguous,item => [...item.expected.map(entry => entry.name),...item.actual],
+      item => ambiguousRenameItem(item,query)],
+    ['warn','未核验文件',content.unverified,pathsOfName,({name,reason}) => outputItem(name,reason)]
+  );
+  results.replaceChildren();
+  let total = 0, visible = 0;
+  for (const [level,label,items,paths,renderItem] of groups) {
+    const matches = query ? items.filter(item => paths(item).some(name => matchesPath(name,query))) : items;
+    total += items.length;
+    visible += matches.length;
+    if (matches.length) renderGroup(results,level,label,matches,renderItem);
+  }
+  $('output-filter-panel').hidden = !total;
+  $('clear-output-filter').hidden = !query;
+  $('output-filter-count').textContent = query
+    ? '当前匹配 ' + visible + ' 条。本次对照共 ' + total + ' 条差异和线索。'
+    : '本次对照共 ' + total + ' 条差异和线索。';
+  if (total && query && !visible)
+    results.append(element('p','没有匹配该路径的结果。点「查看全部差异和线索」可恢复完整列表。'));
+}
+async function startOutputCheck() {
+  if (!outputSnapshot || outputCheck) return;
+  const controller = new AbortController();
+  outputCheck = controller;
+  outputSnapshot.content = null;
+  renderOutputDifferences();
+  const status = $('output-content-status');
+  status.textContent = '正在读取解压目录里的文件…';
+  $('start-output-check').disabled = true;
+  $('cancel-output-check').hidden = false;
+  let lastUpdate = 0;
+  try {
+    const result = await checkExtractedContents(outputSnapshot.comparison,outputSnapshot.filesByPath,{
+      signal:controller.signal,
+      onProgress(done,total,name,bytes) {
+        const now = performance.now();
+        if (now - lastUpdate < 700) return;
+        lastUpdate = now;
+        status.textContent = '已处理 ' + done + ' / ' + total + ' 项。正在读取 ' +
+          visibleText(JSON.stringify(name)) + (bytes === undefined ? '。' : '，已读 ' + bytesText(bytes) + '。');
+      }
+    });
+    if (outputCheck !== controller) return;
+    outputSnapshot.content = result;
+    status.textContent = '同路径文件 CRC-32 相符 ' + result.passed + ' 项，不符 ' +
+      result.mismatches.length + ' 项。已读额外文件 ' + result.extraRead + ' 项，发现疑似改名 ' +
+      result.renames.length + ' 条、无法唯一配对 ' + result.ambiguous.length + ' 组。未核验 ' + result.unverified.length + ' 项。' +
+      (result.encodingMatches.length ? '另有 ' + result.encodingMatches.length + ' 条落盘路径与另一种编码读法相符。' : '') +
+      (result.conflictingGroups ? '另有 ' + result.conflictingGroups + ' 组与其他差异项的大小、CRC-32 重合，无法判断哪一份改了名。' : '') +
+      (result.blockedSizes ? '另有 ' + result.blockedSizes + ' 种大小涉及未能完整对照的文件，暂未判断改名。' : '');
+    renderOutputDifferences();
+  } catch (error) {
+    if (outputCheck === controller)
+      status.textContent = controller.signal.aborted ? '已取消内容核对。路径和大小对照仍可查看。' :
+        '内容核对未完成，请重选目录再试。';
+  } finally {
+    if (outputCheck === controller) {
+      outputCheck = null;
+      $('start-output-check').disabled = false;
+      $('cancel-output-check').hidden = true;
+    }
+  }
+}
+function selectedTarget() {
+  return document.querySelector('input[name=target]:checked').value;
+}
+function renderFindings() {
+  const query = searchKey($('path-filter').value);
+  const items = query ? findings.filter(finding =>
+    matchesPath(finding.name,query) ||
+    (finding.other !== undefined && matchesPath(finding.other,query))) : findings;
+  $('clear-filter').hidden = !query;
+  const total = selectedTarget() + ' 整包共 ' + findings.length + ' 条提示';
+  $('filter-count').textContent = query
+    ? '当前筛选匹配 ' + items.length + ' 条。' + total + '。'
+    : total + '。';
+  const list = $('findings');
+  list.replaceChildren();
+  if (!items.length && query) {
+    const message = findings.length
+      ? '没有匹配该路径的提示。整包仍有提示，解压前请点「查看全部提示」。'
+      : '没有匹配该路径的提示。请参考上方的整包解压建议。';
+    list.append(element('p',message));
+    const browse = element('button','在包内条目中查找此路径');
+    browse.onclick = () => {
+      $('entry-query').value = $('path-filter').value;
+      $('only-duplicates').checked = false;
+      $('entry-browser').open = true;
+      renderEntries();
+      $('entry-query').focus();
+    };
+    list.append(browse);
+  } else if (!items.length) {
+    list.append(element('p',entries.length
+      ? '在本版检查范围内，未发现兼容性提示。' : 'ZIP 目录中没有条目。'));
+  }
+  for (const [level,label] of [['risk','可能覆盖、跳过或改名'],['warn','需要确认'],['info','名称候选、系统附带文件与属性']]) {
+    const matches = items.filter(finding => finding.level === level);
+    if (matches.length) renderGroup(list,level,label,matches);
+  }
+}
+const bytesPerGiB = 1024n ** 3n;
+function renderStorage() {
+  const {bytes,fat32Findings} = storageState;
+  const storage = $('storage-report');
+  storage.hidden = bytes === null || !entries.length;
+  if (storage.hidden) return;
+  const amount = bytes >= bytesPerGiB
+    ? (Number(bytes) / 1024 ** 3).toLocaleString('zh-CN',{maximumFractionDigits:2}) + ' GiB（' + bytes.toLocaleString('zh-CN') + ' 字节）'
+    : bytesText(bytes);
+  $('storage-amount').textContent = '普通文件声明的解压总大小为 ' + amount +
+    '。请为临时文件和文件系统开销留出余量。';
+  const findings = $('storage-findings');
+  findings.replaceChildren();
+  if (fat32Findings.length) {
+    const details = document.createElement('details');
+    details.append(element('summary','若目标盘是 FAT32，有 ' + fat32Findings.length + ' 个文件无法完整写入','risk'));
+    details.append(element('p','即使目标盘剩余空间足够，解压工具也可能报「磁盘空间不足」，留下未写完的文件，并跳过后续条目。请换到支持大文件的卷，重新提取到空目录，再核对整个 ZIP 的文件数量、路径和大小。'));
+    renderGroup(details,'risk','超过 FAT32 单文件上限',fat32Findings);
+    findings.append(details);
+  }
+  renderSpaceEstimate();
+}
+function renderSpaceEstimate() {
+  const {bytes,fat32Findings} = storageState;
+  const input = $('available-space');
+  const value = input.value.trim();
+  const status = $('space-result');
+  const valid = !value || /^(?:[0-9]{1,16}(?:\.[0-9]{0,6})?|\.[0-9]{1,6})$/.test(value);
+  input.setAttribute('aria-invalid',String(!valid));
+  const lines = [];
+  const volume = $('target-volume').value;
+  $('storage-findings').hidden = Boolean(volume) && volume !== 'FAT32';
+  if (volume === 'FAT32' && fat32Findings.length)
+    lines.push('按你选择的 FAT32，整包有 ' + fat32Findings.length + ' 个文件超过单文件上限。请换到支持大文件的卷。');
+  if (!valid) lines.push('请用十进制填写 GiB，例如 5.98。');
+  else if (value) {
+    const [whole,fraction = ''] = value.split('.');
+    const available = BigInt(whole + fraction) * bytesPerGiB / (10n ** BigInt(fraction.length));
+    if (available < bytes) lines.push('以填写值估算，比 ZIP 声明的解压总大小至少少 ' + bytesText(bytes - available) + '。');
+    else lines.push('以填写值估算，可用空间覆盖 ZIP 声明的解压总大小。请再为开销留出余量，检查配额和写权限。');
+  }
+  status.textContent = lines.join(' ') || '填写目标盘的可用空间后可估算是否足够。';
+}
+function validDestination(path) {
+  if (!path) return true;
+  const unc = path.startsWith('\\\\');
+  if (!unc && !/^[A-Za-z]:\\/.test(path)) return false;
+  const remainder = path.slice(unc ? 2 : 3).replace(/\\$/, '');
+  if (!unc && !remainder) return path.length === 3;
+  const segments = remainder.split('\\');
+  return (!unc || segments.length >= 2) && segments.every(part =>
+    part && !/[<>:"|?*\u0000-\u001f]/.test(part) && !/[. ]$/.test(part));
+}
+function render() {
+  const report = $('report-overview');
+  const target = selectedTarget();
+  $('win-options').hidden = target !== 'Windows';
+  const destination = $('destination').value.replaceAll('/','\\');
+  const valid = validDestination(destination);
+  $('destination').setAttribute('aria-invalid',String(!valid));
+  $('path-note').textContent = valid ? '可填盘符路径或共享路径，需包含解压工具创建的包名目录。留空按盘符根目录估算。' :
+    '请填有效的盘符路径或共享路径，例如 D:\\收件 或 \\\\服务器\\共享\\收件。当前按盘符根目录估算。';
+  $('report').hidden = !entries;
+  $('findings-panel').hidden = true;
+  if (!entries) return;
+  const videosOpen = $('video-list')?.open;
+  $('target-report-title').textContent = target + ' 检查结果';
+  report.replaceChildren();
+  $('entry-summary').textContent = '查找包内条目 · ' + entries.length;
+  try {
+    const results = inspect(entries,target,{destination:valid ? destination : ''});
+    const advice = extractionAdvice(entries,target,results,valid ? destination : '');
+    $('status').textContent = filename + ' · ' + entries.length + ' 个条目';
+    const guide = element('section','','extract-help');
+    guide.append(element('h3','整包解压建议 · ' + advice.title));
+    if (target === 'macOS') guide.append(element('p','本报告按常见 APFS 设置估算，macOS 归档实用工具的实际提取结果待验证。'));
+    for (const step of advice.steps) guide.append(element('p',visibleText(step)));
+    report.append(guide);
+    const videos = videoList(entries,target);
+    videos.id = 'video-list';
+    videos.open = Boolean(videosOpen);
+    report.append(videos);
+    findings = results;
+    renderFindings();
+    $('findings-panel').hidden = false;
+  } catch(e) { $('status').textContent = e.message; }
+}
+async function loadFile(file) {
+  if (!file) return;
+  const request = ++revision;
+  resetSearches();
+  entries = null; render(); $('status').textContent = '正在读取 ZIP 目录…';
+  try {
+    const data = await readDirectory(file);
+    if (request !== revision) return;
+    showArchive(data,file.name,file);
+  } catch(e) { if (request === revision) $('status').textContent = e.message; }
+}
+$('file').onchange = e => {loadFile(e.target.files[0]); e.target.value='';};
+$('drop').ondragover = e => {e.preventDefault(); $('drop').classList.add('over');};
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => {
+  e.preventDefault();
+  $('drop').classList.remove('over');
+  const files = e.dataTransfer.files;
+  if (files.length > 1) {
+    revision++;
+    resetSearches();
+    entries = null;
+    render();
+    $('status').textContent = '一次只能检查一个 ZIP。请重新拖入一个文件。';
+  } else loadFile(files[0]);
+};
+$('demo').onclick = () => {
+  revision++;
+  resetSearches();
+  showArchive(demoEntries,'示例目录');
+};
+$('path-filter').oninput = renderFindings;
+$('entry-browser').ontoggle = renderEntries;
+$('entry-compare-link').onclick = () => { $('extraction-comparison').open = true; };
+$('output-verify-link').onclick = () => { $('verify-groups').open = true; };
+$('choose-output').onclick = () => { $('output-directory').click(); };
+$('start-output-check').onclick = startOutputCheck;
+$('cancel-output-check').onclick = () => { outputCheck?.abort(); };
+$('output-filter').oninput = renderOutputDifferences;
+$('clear-output-filter').onclick = () => {
+  $('output-filter').value = '';
+  $('output-filter').focus();
+  renderOutputDifferences();
+};
+$('confirm-empty').onclick = () => {
+  if (!archiveFile) return;
+  $('confirm-empty').hidden = true;
+  showComparison(null,new Map());
+};
+$('start-test').onclick = startArchiveTest;
+$('cancel-test').onclick = () => { archiveTest?.abort(); };
+$('choose-source-list').onclick = () => { $('source-list-file').click(); };
+$('source-list-format').onchange = () => {
+  sourceListRequest++;
+  $('source-list-results').replaceChildren();
+  $('source-list-status').textContent = archiveFile ? '请选择与当前格式相符的清单。' : '请先在上方选择原 ZIP。';
+};
+$('source-list-file').onchange = e => {
+  loadSourceList(e.target.files[0]);
+  e.target.value = '';
+};
+$('output-directory').onchange = e => {
+  renderComparison(e.target.files);
+  e.target.value = '';
+};
+$('target-volume').onchange = renderSpaceEstimate;
+$('available-space').oninput = renderSpaceEstimate;
+$('entry-query').oninput = renderEntries;
+$('only-duplicates').onchange = renderEntries;
+$('clear-entry-query').onclick = () => {
+  $('entry-query').value = '';
+  $('only-duplicates').checked = false;
+  $('entry-query').focus();
+  renderEntries();
+};
+$('clear-filter').onclick = () => {
+  $('path-filter').value = '';
+  $('path-filter').focus();
+  renderFindings();
+};
+document.querySelector('fieldset').onchange = render;
+let pathTimer;
+$('destination').oninput = () => { clearTimeout(pathTimer); pathTimer = setTimeout(render,200); };
+if (typeof readDirectory !== 'function') {
+  $('drop').hidden = true;
+  $('status').textContent = '未能载入 zipport.js。请将整个 ZipPort 源码包解压到同一目录，确认 index.html 旁边有 zipport.js，再重新打开页面。';
+}
+</script>
+</html>

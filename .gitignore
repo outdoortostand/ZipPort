@@ -1,0 +1,8 @@
+*
+!/.gitignore
+!/index.html
+!/zipport.js
+!/verify_extracted.py
+!/Verify extracted files.cmd
+!/LICENSE
+!/README.md
